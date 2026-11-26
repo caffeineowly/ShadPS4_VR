@@ -58,8 +58,11 @@ fi
 # 3. Submodules
 # A worktree can share the main checkout's externals through symlinks (see PROJECT.md); git
 # cannot update those, so leave them alone.
+shared_externals=()
 if [ -L "$repo/externals/glslang" ]; then
     echo "externals are shared through symlinks; skipping submodule update"
+    # openal-soft follows its .git file through the symlink to a path that does not exist.
+    shared_externals=(-DALSOFT_UPDATE_BUILD_VERSION=OFF)
 else
     git -C "$repo" submodule update --init --recursive --depth 1
 fi
@@ -101,7 +104,8 @@ cmake -S "$repo" -B "$build" -G Ninja \
     -DHAVE_ENDIAN_H=OFF \
     -DIMGUI_FONT_EMBED_EXECUTABLE="$WORK/host-tools/binary_to_compressed_c" \
     -DHOST_GLSLANG_COMPILER="$WORK/host-tools/glslang/bin/glslang" \
-    -DHOST_PROTOC="$WORK/host-tools/protoc"
+    -DHOST_PROTOC="$WORK/host-tools/protoc" \
+    "${shared_externals[@]}"
 ninja -C "$build" -j "$JOBS" shadps4
 
 # 5. Package
