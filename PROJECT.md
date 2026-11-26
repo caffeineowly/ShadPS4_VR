@@ -53,6 +53,14 @@ Not ported (deliberately):
   `FlipLabelTracker` is included but inactive).
 - 3D audio spatializer and audio3d changes (upstream's own audio3d is kept).
 
+## Planned
+
+- **Virtual cinema for flat games**: when a game does not use the headset (no `libSceHmd`),
+  show its normal TV picture on a large screen in the headset instead of only on the monitor.
+  Generic, for every non-VR game.
+- **Stereo 3D for flat games**: draw both eyes from a game that only draws one view. Generic
+  parts only; code for a single title does not belong here.
+
 ## Known licenses
 
 | Source | License | Evidence | Use here |
@@ -132,6 +140,12 @@ nothing large lands on disk): xwin and the MSVC CRT + Windows SDK (~630 MB), com
 sources (~30 MB, built to `clang_rt.builtins-x86_64.lib`), and builds host tools needed during
 the build (glslang, protoc, the ImGui font embedder). The build directory takes ~3 GB.
 Peak memory is high with many jobs; 8 jobs fit in 18 GB.
+
+A second checkout (for example a `git worktree` for an experiment branch) can reuse the
+downloads in `WORK` and the main checkout's submodules: replace each submodule directory with a
+symlink to the main checkout's, set `git config --worktree diff.ignoreSubmodules all`, and build
+with its own `BUILD_DIR` and `PACKAGE_NAME`. `build.sh` skips the submodule update when
+`externals/glslang` is a symlink.
 
 Cross-compile fixes this needed (all in this repo):
 `-DHAVE_ENDIAN_H=OFF` for libressl; `IMGUI_FONT_EMBED_EXECUTABLE`, `HOST_GLSLANG_COMPILER`,

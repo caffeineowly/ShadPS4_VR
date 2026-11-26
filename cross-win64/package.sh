@@ -8,7 +8,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 build=$1
 version=$(git -C "$repo" describe --always --dirty 2>/dev/null || echo unknown)
-name=Shadps4_vr-win64
+name=${PACKAGE_NAME:-Shadps4_vr-win64}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 out=$stage/$name

@@ -12,6 +12,8 @@
 #     terms by running this: https://go.microsoft.com/fwlink/?LinkId=2086102)
 #   - compiler-rt builtins sources matching your clang, built to clang_rt.builtins-x86_64.lib
 # Output: dist/Shadps4_vr-win64.zip in the repository.
+# Environment: WORK (downloads and tools, shared between checkouts), BUILD_DIR (default
+# $WORK/build; give each checkout its own), PACKAGE_NAME (zip name, default Shadps4_vr-win64).
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -54,7 +56,13 @@ if [ ! -f "$WORK/crt/clang_rt.builtins-x86_64.lib" ]; then
 fi
 
 # 3. Submodules
-git -C "$repo" submodule update --init --recursive --depth 1
+# A worktree can share the main checkout's externals through symlinks (see PROJECT.md); git
+# cannot update those, so leave them alone.
+if [ -L "$repo/externals/glslang" ]; then
+    echo "externals are shared through symlinks; skipping submodule update"
+else
+    git -C "$repo" submodule update --init --recursive --depth 1
+fi
 
 # 3b. Tools that run during the build are made for this machine
 if [ ! -x "$WORK/host-tools/binary_to_compressed_c" ]; then
@@ -81,7 +89,7 @@ if [ ! -x "$WORK/host-tools/protoc" ]; then
 fi
 
 # 4. Configure + build
-build=$WORK/build
+build=${BUILD_DIR:-$WORK/build}
 [ $clean = 1 ] && rm -rf "$build"
 export XWIN_DIR=$WORK/winsdk CLANG_RT_DIR=$WORK/crt
 cmake -S "$repo" -B "$build" -G Ninja \
