@@ -7,7 +7,13 @@
 set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 build=$1
-version=$(git -C "$repo" describe --always --dirty 2>/dev/null || echo unknown)
+if [ -L "$repo/externals/glslang" ]; then
+    # Shared externals (symlinks in a worktree) would always count as changes; check the rest.
+    version=$(git -C "$repo" describe --always 2>/dev/null || echo unknown)
+    git -C "$repo" diff-index --quiet HEAD -- . ':(exclude)externals' || version=$version-dirty
+else
+    version=$(git -C "$repo" describe --always --dirty 2>/dev/null || echo unknown)
+fi
 name=${PACKAGE_NAME:-Shadps4_vr-win64}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
