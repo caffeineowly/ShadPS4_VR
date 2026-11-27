@@ -43,7 +43,8 @@ public:
     /// Whether the headset's controllers play.
     bool Update(double now, bool gamepad, bool used) {
         std::scoped_lock lock{mutex};
-        if (!gamepad) {
+        // (The keyboard counts as a gamepad once it has been used: KeyboardUsed.)
+        if (!gamepad && !keyboard_ever) {
             // Nothing else is there to play. (And a gamepad that comes later waits to be used.)
             headset = true;
             asked = -1.0;
@@ -66,6 +67,17 @@ public:
         return headset;
     }
 
+    /// A key mapped to the controller was pressed: the keyboard plays the controller the way a
+    /// gamepad on the PC does, until the headset's controllers are used again. True when that
+    /// takes the controller back from them.
+    bool KeyboardUsed(double now) {
+        {
+            std::scoped_lock lock{mutex};
+            keyboard_ever = true;
+        }
+        return GamepadUsed(now);
+    }
+
     bool HeadsetPlays() const {
         std::scoped_lock lock{mutex};
         return headset;
@@ -75,6 +87,7 @@ private:
     mutable std::mutex mutex;
     bool headset{};
     bool gamepad_ever{};
+    bool keyboard_ever{};
     double gamepad_used{};
     double asked{-1.0};
 };

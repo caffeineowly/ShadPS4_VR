@@ -399,6 +399,22 @@ void WindowSDL::OnKeyboardMouseInput(const SDL_Event* event) {
     // add/remove it from the list
     bool inputs_changed = Input::UpdatePressedKeys(input_event);
 
+    // In a headset without a gamepad on the PC, the headset's controllers stand in for the
+    // first player's controller; a key pressed takes it back for the keyboard, as a gamepad's
+    // button does (until the headset's controllers are used again).
+    if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat && inputs_changed) {
+        auto* const first = controllers[0];
+        if (first->HeadsetPlays()) {
+            const double now = std::chrono::duration<double>(
+                                   std::chrono::steady_clock::now().time_since_epoch())
+                                   .count();
+            Input::FirstPadSource().KeyboardUsed(now);
+            first->SetHeadsetPlays(false);
+            LOG_INFO(Input, "A key was pressed: the keyboard plays again, and the headset's "
+                            "controllers are left aside until they are used");
+        }
+    }
+
     // update bindings
     if (inputs_changed) {
         Input::ActivateOutputsFromInputs();

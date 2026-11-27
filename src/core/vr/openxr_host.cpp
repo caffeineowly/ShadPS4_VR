@@ -1243,7 +1243,7 @@ struct OpenXrHost::Impl {
         const bool used = (in_use & ~controllers_in_use) != 0;
         controllers_in_use = in_use;
         if (!Input::FirstPadSource().Update(seconds, gamepad, used)) {
-            ReleaseControllers("the gamepad on the PC was used");
+            ReleaseControllers("the gamepad or the keyboard on the PC was used");
             ApplyRumble(false);
             return;
         }
