@@ -20,7 +20,7 @@ while read -r name; do
             continue 2
         fi
     done
-done < <(grep -rhoE '#\s*include\s*[<"][A-Za-z0-9_]+\.h[>"]' "$repo/src" "$repo/externals" 2>/dev/null |
+done < <(grep -RhoE '#\s*include\s*[<"][A-Za-z0-9_]+\.h[>"]' "$repo/src" "$repo/externals" 2>/dev/null |
          sed -E 's/.*[<"]([^>"]+)[>"]/\1/' | sort -u)
 echo "SDK case fix: $added header spellings added"
 
@@ -40,9 +40,9 @@ while read -r name; do
             continue 2
         fi
     done
-done < <({ grep -rhoE '[A-Za-z0-9_]+\.[Ll][Ii][Bb]\b' "$repo/src" "$repo/externals" "$repo/CMakeLists.txt" \
+done < <({ grep -RhoE '[A-Za-z0-9_]+\.[Ll][Ii][Bb]\b' "$repo/src" "$repo/externals" "$repo/CMakeLists.txt" \
               --include='*.cpp' --include='*.c' --include='*.h' --include='*.txt' --include='*.cmake' 2>/dev/null
-          grep -rhoE 'target_link_libraries\([^)]*\)' "$repo/CMakeLists.txt" "$repo/externals" \
+          grep -RhoE 'target_link_libraries\([^)]*\)' "$repo/CMakeLists.txt" "$repo/externals" \
               --include='CMakeLists.txt' --include='*.cmake' 2>/dev/null |
               grep -oE '\b[A-Za-z][A-Za-z0-9_]*\b' | sed 's/$/.lib/'; } | sort -u)
 echo "SDK case fix: $added library spellings added"
