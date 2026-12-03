@@ -7,6 +7,7 @@ OpenXR runtime, on Windows.
 | --- | --- | --- | --- | --- | --- |
 | Fate/Grand Order VR feat. Mash Kyrielight | CUSA09078 | Unity | Playable | `sceHmdReprojectionStartMultilayer` | Stereo, head, controller and hand tracking. Runs at half the headset's refresh (45 fps at 90 Hz); use `fov_percent` 110-120 in `vr.json` to hide the black edge when turning. View-dependent banding in some dark areas (under investigation). |
 | CYBER DANGANRONPA VR THE CLASS TRIAL (demo) | CUSA07121 | Unreal Engine 4 | Playable | `sceHmdReprojectionStart` | Whole demo playable. Needs `"redzone_patches": true` in `custom_configs/CUSA07121.json` (otherwise crashes at an effect, eboot+0x19876af). 60 fps. Flickering black wedges on NVIDIA fixed (2026-12-03). |
+| Five Nights at Freddy's VR: Help Wanted | CUSA16049 | Unreal Engine 4 | Nothing | | Crashed while starting (v0.1.1, before the first frame): the game's own `libSceNpToolkit2.prx` reads the character table from `_Getpctype`, which the built-in libc did not have. Added, together with `_Getptolower` and `_Getptoupper` (2026-12-03, untested). |
 
 ## Status meanings
 
