@@ -28,6 +28,27 @@ static constexpr std::array LogicalStageToStageBit = {
     vk::ShaderStageFlagBits::eCompute,
 };
 
+// A draw without a pixel shader (a depth-only pass) still has to clip by the distances the
+// vertex shader writes for the emulation. Decided from the vertex stage, part of the pipeline
+// key: the fragment runtime info is not rebuilt without a pixel shader and kept the last draw's.
+static bool NeedsClipDiscardShader(
+    const Shader::Profile& profile, std::span<const Shader::Info*, MaxShaderStages> infos,
+    std::span<const Shader::RuntimeInfo, MaxShaderStages> runtime_infos) {
+    const auto* vs_info = infos[u32(Shader::SwStage::Vertex)];
+    if (!profile.needs_clip_distance_emulation || !vs_info ||
+        infos[u32(Shader::SwStage::Geometry)] ||
+        infos[u32(Shader::SwStage::TessellationControl)] ||
+        !vs_info->stores.GetAny(Shader::IR::Attribute::ClipDistance)) {
+        return false;
+    }
+    const auto& outputs = runtime_infos[u32(Shader::SwStage::Vertex)].hw.vs.outputs;
+    return std::ranges::any_of(outputs, [](const Shader::OutputMap& map) {
+        return std::ranges::any_of(map, [](Shader::Output output) {
+            return output >= Shader::Output::ClipDist0 && output <= Shader::Output::ClipDist7;
+        });
+    });
+}
+
 GraphicsPipeline::GraphicsPipeline(
     const Instance& instance, Scheduler& scheduler, DescriptorHeap& desc_heap,
     const Shader::Profile& profile, const GraphicsPipelineKey& key_,
@@ -234,11 +255,16 @@ GraphicsPipeline::GraphicsPipeline(
             .module = modules[stage],
             .pName = "main",
         });
-    } else if (runtime_infos[u32(Shader::SwStage::Fragment)].hw.fs.clip_distance_emulation) {
+    } else if (NeedsClipDiscardShader(profile, infos, runtime_infos)) {
         if (!preloading) {
             const auto& vs = runtime_infos[static_cast<u32>(Shader::SwStage::Vertex)].hw.vs;
 
             sdata.fragment = Shader::Backend::SPIRV::EmitDiscardFragmentShader(vs.outputs);
+            static bool logged = false;
+            if (!std::exchange(logged, true)) {
+                LOG_INFO(Render_Vulkan, "Clip distances of a draw without a pixel shader: "
+                                        "emulated with a discard shader");
+            }
         }
         shader_stages.emplace_back(vk::PipelineShaderStageCreateInfo{
             .stage = vk::ShaderStageFlagBits::eFragment,

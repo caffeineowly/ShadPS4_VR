@@ -23,22 +23,16 @@ struct DiscardShaderEmitter : public Sirit::Module {
 
         float_zero = Constant(float_id, 0.0f);
 
+        // The vertex shader writes the emulated distances as one vector at location 0, distance
+        // i in component i, wherever the guest exported them (after a misc vector or not).
         for (u8 location = 0; location < 3; ++location) {
             for (u8 elem = 0; elem < 4; ++elem) {
-                switch (outputs.at(location).at(elem)) {
-                case Output::ClipDist0:
-                case Output::ClipDist1:
-                case Output::ClipDist2:
-                case Output::ClipDist3:
-                case Output::ClipDist4:
-                case Output::ClipDist5:
-                case Output::ClipDist6:
-                case Output::ClipDist7: {
-                    clip_locations.emplace_back(location, elem);
-                    break;
-                }
-                default:
-                    break;
+                const auto output = outputs.at(location).at(elem);
+                if (output >= Output::ClipDist0 && output <= Output::ClipDist7) {
+                    const u32 index = u32(output) - u32(Output::ClipDist0);
+                    if (index < MaxEmulatedClipDistances) {
+                        clip_locations.emplace_back(u8{0}, u8(index));
+                    }
                 }
             }
         }
