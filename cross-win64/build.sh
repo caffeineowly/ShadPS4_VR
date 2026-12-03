@@ -11,9 +11,10 @@
 #   - xwin, then the MSVC CRT + Windows SDK through it (~630 MB; you accept Microsoft's license
 #     terms by running this: https://go.microsoft.com/fwlink/?LinkId=2086102)
 #   - compiler-rt builtins sources matching your clang, built to clang_rt.builtins-x86_64.lib
-# Output: dist/Shadps4_vr-win64.zip in the repository.
+# Output: dist/Shadps4_vr-<version>-win64.zip in the repository (see package.sh).
 # Environment: WORK (downloads and tools, shared between checkouts), BUILD_DIR (default
-# $WORK/build; give each checkout its own), PACKAGE_NAME (zip name, default Shadps4_vr-win64).
+# $WORK/build; give each checkout its own), PACKAGE_NAME (zip name the version goes into,
+# default Shadps4_vr-win64).
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
