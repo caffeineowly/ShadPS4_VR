@@ -30,6 +30,7 @@
 #include "common/singleton.h"
 #include "common/thread.h"
 // known_title (Astro Bot specific fixes) is not ported: late-frame wait stays off, as for any other title in the fork.
+#include "core/emulator_settings.h"
 #include "core/vr/controller_cards.h"
 #include "core/vr/late_frame_wait.h"
 #include "core/vr/openxr_host.h"
@@ -480,7 +481,8 @@ struct OpenXrHost::Impl {
     int trackpad_part[2]{-1, -1};
     std::atomic<int> card_lit[2]{0, 0};
     // On such controllers, a picture of which part of the trackpad is which button rides on
-    // each (controller_cards.h). SHADPS4_XR_CONTROLLER_CARDS=0 leaves them off.
+    // each (controller_cards.h). Off with the setting Input "vr_controller_cards": false (in
+    // a game's custom config: for that game) or SHADPS4_XR_CONTROLLER_CARDS=0.
     bool cards_enabled{true};
     bool cards_profile{};
     bool cards_failed{};
@@ -2726,7 +2728,8 @@ struct OpenXrHost::Impl {
         }
         cards_failed = false;
         LOG_INFO(Core_Vr, "Pictures of which part of a trackpad is which button ride on the "
-                          "controllers (SHADPS4_XR_CONTROLLER_CARDS=0: none)");
+                          "controllers (none: Input \"vr_controller_cards\": false, in a "
+                          "game's custom config for that game only)");
         return true;
     }
 
@@ -3129,7 +3132,12 @@ void OpenXrHost::Shutdown() {
 bool OpenXrHost::Connect() {
     impl->enabled = EnvFlag("SHADPS4_OPENXR", true);
     impl->track_hands = EnvFlag("SHADPS4_XR_HANDS", true);
-    impl->cards_enabled = EnvFlag("SHADPS4_XR_CONTROLLER_CARDS", true);
+    impl->cards_enabled = EnvFlag("SHADPS4_XR_CONTROLLER_CARDS", true) &&
+                          EmulatorSettings.IsVrControllerCards();
+    if (!impl->cards_enabled) {
+        LOG_INFO(Core_Vr,
+                 "No pictures of the trackpads' buttons on the controllers (switched off)");
+    }
     impl->feed_head = EnvFlag("SHADPS4_XR_HEAD", true);
     // (A script that plays the game is the gamepad: nothing else has a say then.)
     const char* script = std::getenv("SHADPS4_INPUT_SCRIPT");

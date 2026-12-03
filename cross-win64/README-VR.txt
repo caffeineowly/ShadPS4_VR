@@ -81,7 +81,12 @@ Environment variables (set before starting shadps4.exe):
   SHADPS4_VR_DESKTOP_VIEW=stereo|left|combined   what the desktop window shows
   SHADPS4_VR_WINDOW_FPS=<n>    limit the desktop mirror (default 60, 0 = never)
   SHADPS4_XR_HANDS=0           don't use hand tracking to place the gamepad
-  SHADPS4_XR_CONTROLLER_CARDS=0  no trackpad pictures on WMR controllers
+  SHADPS4_XR_CONTROLLER_CARDS=0  no trackpad pictures on WMR controllers (for one game
+                               only: the setting below)
+
+Per-game settings: shadPS4's own, in custom_configs\<SERIAL>.json in the user
+folder (the general ones are in config.json). For the headset's controllers:
+  "Input": { "vr_controller_cards": false }   no trackpad pictures in that game
 
 Logs: user\log\shad_log-<version>.txt, the build's version in the name (look for
 lines with "Core.Vr").

@@ -29,7 +29,9 @@ Per-game shadPS4 settings go in `%APPDATA%\shadPS4\custom_configs\<SERIAL>.json`
 }
 ```
 
-VR settings (`vr.json`) are global: see `cross-win64/README-VR.txt`.
+VR settings (`vr.json`) are global: see `cross-win64/README-VR.txt`. One VR setting is
+per game this way: `"Input": { "vr_controller_cards": false }` hides the pictures of the
+trackpads' buttons on WMR controllers.
 
 ## What each engine needed
 
