@@ -756,7 +756,9 @@ set(VR_LIBS  src/core/libraries/hmd/hmd.cpp
              src/core/vr/vr_runtime.h
 )
 if (ENABLE_OPENXR)
-    list(APPEND VR_LIBS src/core/vr/openxr_host.cpp
+    list(APPEND VR_LIBS src/core/vr/controller_cards.cpp
+                        src/core/vr/controller_cards.h
+                        src/core/vr/openxr_host.cpp
                         src/core/vr/openxr_host.h
     )
 endif()

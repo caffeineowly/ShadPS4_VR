@@ -17,7 +17,14 @@ Requirements
   "Set SteamVR as OpenXR Runtime"; Meta: Oculus app > Settings > General >
   OpenXR Runtime; Virtual Desktop: Streamer > Options > OpenXR runtime VDXR).
 - A controller: DualSense / DualShock 4 on the PC works best (gyro, touchpad,
-  light bar). Without one, the headset's own controllers play.
+  light bar). Without one, the headset's own controllers play: left stick =
+  left stick, right stick = finger on the touchpad, triggers = L2/R2, grips =
+  L1/R1, left menu = OPTIONS. Touch/Index/Reverb G2: right A/B = cross/square,
+  left X/Y = circle/triangle. Windows Mixed Reality (no face buttons): click the
+  right trackpad at its top/right/bottom/left for triangle/circle/cross/square,
+  the left trackpad for the D-pad; right menu = touchpad press. A small picture
+  of each trackpad's layout floats on the controller. The log says which kind
+  of controller the runtime reports ("bound as").
 
 Running
 -------
@@ -62,6 +69,7 @@ Environment variables (set before starting shadps4.exe):
   SHADPS4_VR_DESKTOP_VIEW=stereo|left|combined   what the desktop window shows
   SHADPS4_VR_WINDOW_FPS=<n>    limit the desktop mirror (default 60, 0 = never)
   SHADPS4_XR_HANDS=0           don't use hand tracking to place the gamepad
+  SHADPS4_XR_CONTROLLER_CARDS=0  no trackpad pictures on WMR controllers
 
 Logs: user\log\shad_log.txt (look for lines with "Core.Vr").
 

@@ -10,7 +10,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -28,6 +30,7 @@
 #include "common/singleton.h"
 #include "common/thread.h"
 // known_title (Astro Bot specific fixes) is not ported: late-frame wait stays off, as for any other title in the fork.
+#include "core/vr/controller_cards.h"
 #include "core/vr/late_frame_wait.h"
 #include "core/vr/openxr_host.h"
 #include "input/controller.h"
@@ -331,6 +334,9 @@ struct OpenXrHost::Impl {
     bool has_hand_tracking{};
     bool has_refresh_rate{};
     bool has_audio_guid{};
+    bool has_hp_controller{};
+    static constexpr const char* MixedRealityProfile =
+        "/interaction_profiles/microsoft/motion_controller";
     XrInstance instance{XR_NULL_HANDLE};
     XrSystemId system{XR_NULL_SYSTEM_ID};
     std::string runtime_name;
@@ -465,6 +471,19 @@ struct OpenXrHost::Impl {
     XrAction act_pose{XR_NULL_HANDLE};
     XrAction act_grip{XR_NULL_HANDLE};
     XrAction act_rumble{XR_NULL_HANDLE};
+    // Windows Mixed Reality controllers have a trackpad instead of buttons under the thumb:
+    // where it is clicked (left, right: per hand) picks the button (see UpdateControllers).
+    XrAction act_trackpad[2]{XR_NULL_HANDLE, XR_NULL_HANDLE};
+    XrAction act_trackpad_click[2]{XR_NULL_HANDLE, XR_NULL_HANDLE};
+    // The part of each trackpad clicked (0 up, 1 right, 2 down, 3 left), kept while held.
+    int trackpad_part[2]{-1, -1};
+    // On such controllers, a picture of which part of the trackpad is which button rides on
+    // each (controller_cards.h). SHADPS4_XR_CONTROLLER_CARDS=0 leaves them off.
+    bool cards_enabled{true};
+    bool cards_profile{};
+    bool cards_failed{};
+    XrSwapchain cards_swapchain{XR_NULL_HANDLE};
+    static constexpr u32 CardSize = 256;
     XrPath hand_paths[2]{XR_NULL_PATH, XR_NULL_PATH};
     XrSpace controller_space{XR_NULL_HANDLE};
     // Where each hand holds something, as far as the headset's runtime says where its own
@@ -562,6 +581,7 @@ struct OpenXrHost::Impl {
         };
         hand_extension = track_hands && enable_if_offered(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
         has_refresh_rate = enable_if_offered(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+        has_hp_controller = enable_if_offered(XR_EXT_HP_MIXED_REALITY_CONTROLLER_EXTENSION_NAME);
 #ifdef _WIN32
         has_audio_guid = enable_if_offered(XR_OCULUS_AUDIO_DEVICE_GUID_EXTENSION_NAME);
 #endif
@@ -954,6 +974,10 @@ struct OpenXrHost::Impl {
     /// and △; the triggers are L2 and R2, the grips L1 and R1, the left controller's menu
     /// button is OPTIONS. Where one of them is and how it points (the right one, unless
     /// SHADPS4_XR_PAD_HAND=left) is where the controller in the game is.
+    /// Windows Mixed Reality controllers, which have a trackpad over the stick instead of
+    /// buttons, get them from where the trackpad is clicked: the right one's top, right,
+    /// bottom and left are △, ○, ✕ and □, the left one's the directional buttons. Their grips
+    /// (a button) are L1 and R1, the right menu button is the touchpad pressed.
     void CreateActions() {
         actions_ready = false;
         XrActionSetCreateInfo set_info{XR_TYPE_ACTION_SET_CREATE_INFO};
@@ -996,12 +1020,37 @@ struct OpenXrHost::Impl {
         made = made && make(act_grip, "hands", "Hands", XR_ACTION_TYPE_POSE_INPUT, true);
         made = made &&
                make(act_rumble, "rumble", "Rumble", XR_ACTION_TYPE_VIBRATION_OUTPUT, true);
+        made = made && make(act_trackpad[0], "left_trackpad", "Left trackpad (directions)",
+                            XR_ACTION_TYPE_VECTOR2F_INPUT);
+        made = made && make(act_trackpad_click[0], "left_trackpad_click",
+                            "Left trackpad clicked", XR_ACTION_TYPE_BOOLEAN_INPUT);
+        made = made && make(act_trackpad[1], "right_trackpad", "Right trackpad (symbols)",
+                            XR_ACTION_TYPE_VECTOR2F_INPUT);
+        made = made && make(act_trackpad_click[1], "right_trackpad_click",
+                            "Right trackpad clicked", XR_ACTION_TYPE_BOOLEAN_INPUT);
         if (!made) {
             LOG_WARNING(Core_Vr, "The headset's controllers could not be set up as a gamepad");
             return;
         }
 
-        for (const bool index : {false, true}) {
+        enum class Kind { Touch, Index, MixedReality, Reverb };
+        struct Profile {
+            Kind kind;
+            const char* path;
+            const char* name;
+        };
+        std::vector<Profile> profiles{
+            {Kind::Touch, "/interaction_profiles/oculus/touch_controller", "Touch"},
+            {Kind::Index, "/interaction_profiles/valve/index_controller", "Index"},
+            {Kind::MixedReality, MixedRealityProfile, "Windows Mixed Reality"},
+        };
+        if (has_hp_controller) {
+            profiles.push_back({Kind::Reverb, "/interaction_profiles/hp/mixed_reality_controller",
+                                "HP Reverb G2"});
+        }
+        for (const Profile& profile : profiles) {
+            const bool index = profile.kind == Kind::Index;
+            const bool mixed_reality = profile.kind == Kind::MixedReality;
             std::vector<XrActionSuggestedBinding> bindings;
             const auto bind = [&](XrAction action, const char* path) {
                 XrPath binding = XR_NULL_PATH;
@@ -1012,18 +1061,31 @@ struct OpenXrHost::Impl {
             bind(act_move, "/user/hand/left/input/thumbstick");
             bind(act_finger, "/user/hand/right/input/thumbstick");
             bind(act_finger_press, "/user/hand/right/input/thumbstick/click");
-            bind(act_cross, "/user/hand/right/input/a/click");
-            bind(act_square, "/user/hand/right/input/b/click");
-            bind(act_circle,
-                 index ? "/user/hand/left/input/a/click" : "/user/hand/left/input/x/click");
-            bind(act_triangle,
-                 index ? "/user/hand/left/input/b/click" : "/user/hand/left/input/y/click");
-            bind(act_l1, "/user/hand/left/input/squeeze/value");
-            bind(act_r1, "/user/hand/right/input/squeeze/value");
+            if (mixed_reality) {
+                bind(act_trackpad[0], "/user/hand/left/input/trackpad");
+                bind(act_trackpad_click[0], "/user/hand/left/input/trackpad/click");
+                bind(act_trackpad[1], "/user/hand/right/input/trackpad");
+                bind(act_trackpad_click[1], "/user/hand/right/input/trackpad/click");
+                // (A button bound to a value is 0 or 1.)
+                bind(act_l1, "/user/hand/left/input/squeeze/click");
+                bind(act_r1, "/user/hand/right/input/squeeze/click");
+            } else {
+                bind(act_cross, "/user/hand/right/input/a/click");
+                bind(act_square, "/user/hand/right/input/b/click");
+                bind(act_circle,
+                     index ? "/user/hand/left/input/a/click" : "/user/hand/left/input/x/click");
+                bind(act_triangle,
+                     index ? "/user/hand/left/input/b/click" : "/user/hand/left/input/y/click");
+                bind(act_l1, "/user/hand/left/input/squeeze/value");
+                bind(act_r1, "/user/hand/right/input/squeeze/value");
+            }
             bind(act_l2, "/user/hand/left/input/trigger/value");
             bind(act_r2, "/user/hand/right/input/trigger/value");
             bind(act_options, index ? "/user/hand/left/input/trackpad/force"
                                     : "/user/hand/left/input/menu/click");
+            if (mixed_reality || profile.kind == Kind::Reverb) {
+                bind(act_finger_press, "/user/hand/right/input/menu/click");
+            }
             bind(act_l3, "/user/hand/left/input/thumbstick/click");
             bind(act_pose, pad_hand == 0 ? "/user/hand/left/input/aim/pose"
                                          : "/user/hand/right/input/aim/pose");
@@ -1033,16 +1095,13 @@ struct OpenXrHost::Impl {
             bind(act_rumble, "/user/hand/right/output/haptic");
             XrInteractionProfileSuggestedBinding suggested{
                 XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-            xrStringToPath(instance,
-                           index ? "/interaction_profiles/valve/index_controller"
-                                 : "/interaction_profiles/oculus/touch_controller",
-                           &suggested.interactionProfile);
+            xrStringToPath(instance, profile.path, &suggested.interactionProfile);
             suggested.countSuggestedBindings = static_cast<uint32_t>(bindings.size());
             suggested.suggestedBindings = bindings.data();
             if (const XrResult result = xrSuggestInteractionProfileBindings(instance, &suggested);
                 XR_FAILED(result)) {
                 LOG_WARNING(Core_Vr, "The headset's runtime takes no {} controller bindings: {}",
-                            index ? "Index" : "Touch", ResultText(instance, result));
+                            profile.name, ResultText(instance, result));
             }
         }
 
@@ -1197,12 +1256,36 @@ struct OpenXrHost::Impl {
                 buttons |= button;
             }
         };
-        add(pressed(act_cross) || test_press, Buttons::Cross);
-        add(pressed(act_square), Buttons::Square);
+        // A trackpad (Windows Mixed Reality) clicked: the part under the thumb when it went
+        // down is the button, until it comes up (a thumb that slides while holding a note
+        // does not let go of it). The middle counts as the nearest part.
+        bool trackpad_buttons[2][4]{};
+        for (int hand = 0; hand < 2; ++hand) {
+            const bool down = pressed(act_trackpad_click[hand]);
+            const XrVector2f at = stick(act_trackpad[hand]);
+            if (!down) {
+                trackpad_part[hand] = -1;
+                continue;
+            }
+            if (trackpad_part[hand] < 0) {
+                trackpad_part[hand] = std::abs(at.y) >= std::abs(at.x) ? (at.y >= 0.0f ? 0 : 2)
+                                                                       : (at.x >= 0.0f ? 1 : 3);
+            }
+            trackpad_buttons[hand][trackpad_part[hand]] = true;
+        }
+        add(trackpad_buttons[0][0], Buttons::Up);
+        add(trackpad_buttons[0][1], Buttons::Right);
+        add(trackpad_buttons[0][2], Buttons::Down);
+        add(trackpad_buttons[0][3], Buttons::Left);
+        const bool directions = trackpad_part[0] >= 0;
+        add(pressed(act_cross) || test_press || trackpad_buttons[1][2], Buttons::Cross);
+        add(pressed(act_square) || trackpad_buttons[1][3], Buttons::Square);
         // The left controller's two buttons together are not circle and triangle: they blow
         // into the microphone, for as long as they are held (Input::SetBlowing).
         const bool circle = pressed(act_circle);
         const bool triangle = pressed(act_triangle);
+        add(trackpad_buttons[1][1], Buttons::Circle);
+        add(trackpad_buttons[1][0], Buttons::Triangle);
         const bool blow = circle && triangle;
         add(circle && !blow, Buttons::Circle);
         add(triangle && !blow, Buttons::Triangle);
@@ -1236,10 +1319,12 @@ struct OpenXrHost::Impl {
             return std::max(std::abs(stick.x), std::abs(stick.y)) > 0.5f;
         };
         const u32 in_use = (True(buttons & Buttons::Cross) ? 1u : 0u) |
-                           (True(buttons & Buttons::Square) ? 2u : 0u) | (circle ? 4u : 0u) |
-                           (triangle ? 8u : 0u) | (left_stick_in ? 16u : 0u) |
-                           (right_stick_in ? 32u : 0u) | (pushed(move) ? 64u : 0u) |
-                           (pushed(finger) ? 128u : 0u);
+                           (True(buttons & Buttons::Square) ? 2u : 0u) |
+                           (circle || True(buttons & Buttons::Circle) ? 4u : 0u) |
+                           (triangle || True(buttons & Buttons::Triangle) ? 8u : 0u) |
+                           (left_stick_in ? 16u : 0u) | (right_stick_in ? 32u : 0u) |
+                           (pushed(move) ? 64u : 0u) | (pushed(finger) ? 128u : 0u) |
+                           (directions ? 256u : 0u);
         const bool used = (in_use & ~controllers_in_use) != 0;
         controllers_in_use = in_use;
         if (!Input::FirstPadSource().Update(seconds, gamepad, used)) {
@@ -1257,7 +1342,10 @@ struct OpenXrHost::Impl {
             LOG_INFO(Core_Vr,
                      "{}: the headset's controllers stand in for "
                      "it (left stick to move, right A = cross, right B = square, left X/A = "
-                     "circle, left Y/B = triangle, right stick = finger on the touchpad, "
+                     "circle, left Y/B = triangle; Windows Mixed Reality: the right trackpad "
+                     "clicked at its top/right/bottom/left = triangle/circle/cross/square, the "
+                     "left one = the directional buttons, right menu = touchpad pressed; "
+                     "right stick = finger on the touchpad, "
                      "pressed in = touchpad pressed, left menu/trackpad = OPTIONS, "
                      "both sticks pressed in = reset the view; the {} "
                      "one is the controller in the game: its trigger presses the touchpad, its "
@@ -1487,6 +1575,12 @@ struct OpenXrHost::Impl {
             (void)graphics.device.waitForFences(fences, true, 1'000'000'000);
         }
         DestroySwapchain();
+        if (cards_swapchain != XR_NULL_HANDLE) {
+            std::scoped_lock lock{QueueMutex()};
+            xrDestroySwapchain(cards_swapchain);
+            cards_swapchain = XR_NULL_HANDLE;
+        }
+        cards_profile = false;
         if (instance != XR_NULL_HANDLE) {
             const auto destroy_hand_tracker =
                 GetFunction<PFN_xrDestroyHandTrackerEXT>(instance, "xrDestroyHandTrackerEXT");
@@ -1546,6 +1640,30 @@ struct OpenXrHost::Impl {
         }
     }
 
+    /// Which kind of controller the runtime says is in each hand (what its buttons are
+    /// bound as): for logs from players whose buttons do not do what they should.
+    void LogInteractionProfiles() {
+        if (session == XR_NULL_HANDLE || !actions_ready) {
+            return;
+        }
+        std::string text;
+        bool mixed_reality = false;
+        for (int hand = 0; hand < 2; ++hand) {
+            XrInteractionProfileState profile{XR_TYPE_INTERACTION_PROFILE_STATE};
+            char name[XR_MAX_PATH_LENGTH]{};
+            uint32_t length = 0;
+            if (XR_SUCCEEDED(xrGetCurrentInteractionProfile(session, hand_paths[hand], &profile)) &&
+                profile.interactionProfile != XR_NULL_PATH) {
+                xrPathToString(instance, profile.interactionProfile, sizeof(name), &length, name);
+            }
+            text += fmt::format("{}{} {}", hand == 0 ? "" : ", ", hand == 0 ? "left" : "right",
+                                name[0] != '\0' ? name : "none");
+            mixed_reality = mixed_reality || std::strcmp(name, MixedRealityProfile) == 0;
+        }
+        cards_profile = mixed_reality;
+        LOG_INFO(Core_Vr, "The headset's controllers are bound as: {}", text);
+    }
+
     void PollEvents() {
         XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
         while (xrPollEvent(instance, &event) == XR_SUCCESS) {
@@ -1590,6 +1708,9 @@ struct OpenXrHost::Impl {
                                               state == XR_SESSION_STATE_FOCUSED);
                 break;
             }
+            case XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED:
+                LogInteractionProfiles();
+                break;
             case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING:
                 LOG_INFO(Core_Vr, "The headset's runtime is going away");
                 session_lost = true;
@@ -1858,13 +1979,20 @@ struct OpenXrHost::Impl {
             XrCompositionLayerProjectionView views[2]{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                                       {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
             XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
-            const XrCompositionLayerBaseHeader* layers[1]{};
+            XrCompositionLayerQuad cards[2]{{XR_TYPE_COMPOSITION_LAYER_QUAD},
+                                            {XR_TYPE_COMPOSITION_LAYER_QUAD}};
+            const XrCompositionLayerBaseHeader* layers[3]{};
             uint32_t layer_count = 0;
             if (frame_state.shouldRender == XR_TRUE && have_frame &&
                 swapchain != XR_NULL_HANDLE) {
                 FillProjection(views, projection);
                 layers[layer_count++] =
                     reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
+                const u32 card_count = FillCards(cards, frame_state.predictedDisplayTime);
+                for (u32 card = 0; card < card_count; ++card) {
+                    layers[layer_count++] =
+                        reinterpret_cast<const XrCompositionLayerBaseHeader*>(&cards[card]);
+                }
             }
 
             XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
@@ -2462,6 +2590,238 @@ struct OpenXrHost::Impl {
         return submitted;
     }
 
+    /// The pictures for the controllers' trackpads (controller_cards.h), drawn once into an
+    /// image of their own: false where they cannot be shown.
+    bool EnsureCards() {
+        if (cards_swapchain != XR_NULL_HANDLE) {
+            return true;
+        }
+        if (cards_failed || swapchain_format == vk::Format::eUndefined || !command_pool) {
+            return false;
+        }
+        cards_failed = true; // (until it worked)
+        const u32 width = CardSize * 2;
+        const u32 height = CardSize;
+        XrSwapchainCreateInfo info{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+        info.createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT;
+        info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT |
+                          XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+        info.format = static_cast<int64_t>(swapchain_format);
+        info.sampleCount = 1;
+        info.width = width;
+        info.height = height;
+        info.faceCount = 1;
+        info.arraySize = 1;
+        info.mipCount = 1;
+        std::vector<XrSwapchainImageVulkanKHR> images;
+        XrResult result;
+        {
+            std::scoped_lock lock{QueueMutex()};
+            result = xrCreateSwapchain(session, &info, &cards_swapchain);
+            if (XR_SUCCEEDED(result)) {
+                uint32_t count = 0;
+                xrEnumerateSwapchainImages(cards_swapchain, 0, &count, nullptr);
+                images.assign(count, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR});
+                result = xrEnumerateSwapchainImages(
+                    cards_swapchain, count, &count,
+                    reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data()));
+            }
+        }
+        const auto give_up = [&](std::string_view what) {
+            LOG_WARNING(Core_Vr, "No pictures on the controllers' trackpads: {}", what);
+            if (cards_swapchain != XR_NULL_HANDLE) {
+                std::scoped_lock lock{QueueMutex()};
+                xrDestroySwapchain(cards_swapchain);
+                cards_swapchain = XR_NULL_HANDLE;
+            }
+            return false;
+        };
+        if (XR_FAILED(result) || images.empty()) {
+            return give_up(ResultText(instance, result));
+        }
+
+        const vk::Device device = graphics.device;
+        const std::vector<u8> pixels =
+            DrawControllerCards(CardSize, swapchain_format == vk::Format::eB8G8R8A8Srgb);
+        const auto [buffer_result, buffer] = device.createBuffer(vk::BufferCreateInfo{
+            .size = pixels.size(),
+            .usage = vk::BufferUsageFlagBits::eTransferSrc,
+        });
+        if (buffer_result != vk::Result::eSuccess) {
+            return give_up("no buffer for it");
+        }
+        const vk::MemoryRequirements needs = device.getBufferMemoryRequirements(buffer);
+        const vk::PhysicalDeviceMemoryProperties memory_types =
+            graphics.physical_device.getMemoryProperties();
+        constexpr vk::MemoryPropertyFlags Wanted =
+            vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent;
+        u32 type = memory_types.memoryTypeCount;
+        for (u32 i = 0; i < memory_types.memoryTypeCount; ++i) {
+            if ((needs.memoryTypeBits & (1u << i)) != 0 &&
+                (memory_types.memoryTypes[i].propertyFlags & Wanted) == Wanted) {
+                type = i;
+                break;
+            }
+        }
+        vk::DeviceMemory memory;
+        vk::CommandBuffer cmdbuf;
+        vk::Fence fence;
+        bool uploaded = false;
+        if (type < memory_types.memoryTypeCount) {
+            const auto [memory_result, allocated] = device.allocateMemory(
+                vk::MemoryAllocateInfo{.allocationSize = needs.size, .memoryTypeIndex = type});
+            if (memory_result == vk::Result::eSuccess) {
+                memory = allocated;
+            }
+        }
+        if (memory && device.bindBufferMemory(buffer, memory, 0) == vk::Result::eSuccess) {
+            const auto [map_result, mapped] = device.mapMemory(memory, 0, pixels.size());
+            if (map_result == vk::Result::eSuccess) {
+                std::memcpy(mapped, pixels.data(), pixels.size());
+                device.unmapMemory(memory);
+                const vk::CommandBufferAllocateInfo allocate_info{
+                    .commandPool = command_pool,
+                    .level = vk::CommandBufferLevel::ePrimary,
+                    .commandBufferCount = 1,
+                };
+                const auto [fence_result, created_fence] = device.createFence({});
+                if (fence_result == vk::Result::eSuccess) {
+                    fence = created_fence;
+                }
+                if (fence && device.allocateCommandBuffers(&allocate_info, &cmdbuf) ==
+                                 vk::Result::eSuccess) {
+                    uploaded = UploadCards(cmdbuf, fence, buffer, images[0].image, width, height);
+                }
+            }
+        }
+        if (fence) {
+            device.destroyFence(fence);
+        }
+        if (cmdbuf) {
+            device.freeCommandBuffers(command_pool, cmdbuf);
+        }
+        device.destroyBuffer(buffer);
+        if (memory) {
+            device.freeMemory(memory);
+        }
+        if (!uploaded) {
+            return give_up("the picture could not be put in its image");
+        }
+        cards_failed = false;
+        LOG_INFO(Core_Vr, "Pictures of which part of a trackpad is which button ride on the "
+                          "controllers (SHADPS4_XR_CONTROLLER_CARDS=0: none)");
+        return true;
+    }
+
+    bool UploadCards(vk::CommandBuffer cmdbuf, vk::Fence fence, vk::Buffer buffer,
+                     vk::Image target, u32 width, u32 height) {
+        uint32_t image_index = 0;
+        {
+            std::scoped_lock lock{QueueMutex()};
+            XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+            if (XR_FAILED(xrAcquireSwapchainImage(cards_swapchain, &acquire, &image_index))) {
+                return false;
+            }
+        }
+        XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+        wait.timeout = XR_INFINITE_DURATION;
+        if (XR_FAILED(xrWaitSwapchainImage(cards_swapchain, &wait))) {
+            return false;
+        }
+        const vk::ImageSubresourceRange color{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+        (void)cmdbuf.begin(vk::CommandBufferBeginInfo{
+            .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit,
+        });
+        const vk::ImageMemoryBarrier2 before{
+            .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+            .srcAccessMask = vk::AccessFlagBits2::eNone,
+            .dstStageMask = vk::PipelineStageFlagBits2::eTransfer,
+            .dstAccessMask = vk::AccessFlagBits2::eTransferWrite,
+            .oldLayout = vk::ImageLayout::eUndefined,
+            .newLayout = vk::ImageLayout::eTransferDstOptimal,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = target,
+            .subresourceRange = color,
+        };
+        cmdbuf.pipelineBarrier2(vk::DependencyInfo{
+            .imageMemoryBarrierCount = 1,
+            .pImageMemoryBarriers = &before,
+        });
+        cmdbuf.copyBufferToImage(buffer, target, vk::ImageLayout::eTransferDstOptimal,
+                                 vk::BufferImageCopy{
+                                     .imageSubresource{vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+                                     .imageExtent{width, height, 1},
+                                 });
+        // (The runtime takes its images back in the layout they are drawn in.)
+        const vk::ImageMemoryBarrier2 after{
+            .srcStageMask = vk::PipelineStageFlagBits2::eTransfer,
+            .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
+            .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+            .dstAccessMask = vk::AccessFlagBits2::eNone,
+            .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+            .newLayout = vk::ImageLayout::eColorAttachmentOptimal,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = target,
+            .subresourceRange = color,
+        };
+        cmdbuf.pipelineBarrier2(vk::DependencyInfo{
+            .imageMemoryBarrierCount = 1,
+            .pImageMemoryBarriers = &after,
+        });
+        (void)cmdbuf.end();
+        bool submitted;
+        {
+            std::scoped_lock lock{QueueMutex()};
+            const vk::SubmitInfo submit_info{
+                .commandBufferCount = 1,
+                .pCommandBuffers = &cmdbuf,
+            };
+            submitted = graphics.queue.submit(submit_info, fence) == vk::Result::eSuccess;
+            XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+            xrReleaseSwapchainImage(cards_swapchain, &release);
+        }
+        return submitted &&
+               graphics.device.waitForFences(fence, true, 1'000'000'000) == vk::Result::eSuccess;
+    }
+
+    /// The pictures of the trackpads, one on each controller the runtime knows where it is:
+    /// a little above it and tilted towards the player, its top forward. How many.
+    u32 FillCards(XrCompositionLayerQuad (&cards)[2], XrTime time) {
+        if (!cards_enabled || !cards_profile || !EnsureCards()) {
+            return 0;
+        }
+        u32 count = 0;
+        for (int hand = 0; hand < 2; ++hand) {
+            if (grip_spaces[hand] == XR_NULL_HANDLE) {
+                continue;
+            }
+            XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+            constexpr XrSpaceLocationFlags Valid = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
+                                                   XR_SPACE_LOCATION_POSITION_VALID_BIT;
+            if (XR_FAILED(xrLocateSpace(grip_spaces[hand], local_space, time, &location)) ||
+                (location.locationFlags & Valid) != Valid) {
+                continue;
+            }
+            auto& card = cards[count++];
+            card.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+            card.space = grip_spaces[hand];
+            card.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+            card.subImage.swapchain = cards_swapchain;
+            card.subImage.imageRect.offset = {static_cast<int32_t>(hand * CardSize), 0};
+            card.subImage.imageRect.extent = {static_cast<int32_t>(CardSize),
+                                              static_cast<int32_t>(CardSize)};
+            card.subImage.imageArrayIndex = 0;
+            // Turned 60 degrees about the controller's sideways axis: face up and back towards
+            // the player, top forward (a grip's -z points along the controller).
+            card.pose.orientation = {-0.5f, 0.0f, 0.0f, 0.8660254f};
+            card.pose.position = {0.0f, 0.05f, -0.03f};
+            card.size = {0.075f, 0.075f};
+        }
+        return count;
+    }
+
     /// Describes the shown frame to the compositor: where the head was when the title drew it
     /// and with what field of view, so that it can be corrected for how the head has moved.
     void FillProjection(XrCompositionLayerProjectionView* views,
@@ -2749,6 +3109,7 @@ void OpenXrHost::Shutdown() {
 bool OpenXrHost::Connect() {
     impl->enabled = EnvFlag("SHADPS4_OPENXR", true);
     impl->track_hands = EnvFlag("SHADPS4_XR_HANDS", true);
+    impl->cards_enabled = EnvFlag("SHADPS4_XR_CONTROLLER_CARDS", true);
     impl->feed_head = EnvFlag("SHADPS4_XR_HEAD", true);
     // (A script that plays the game is the gamepad: nothing else has a say then.)
     const char* script = std::getenv("SHADPS4_INPUT_SCRIPT");
