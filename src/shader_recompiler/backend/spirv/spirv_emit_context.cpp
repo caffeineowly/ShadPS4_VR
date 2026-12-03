@@ -650,7 +650,15 @@ void EmitContext::DefineOutputs() {
             }
 
             if (needs_clip_distance_emulation) {
-                clip_distances = Id{DefineOutput(F32[MaxEmulatedClipDistances], 0)};
+                // Zero, as the built-in's are: the fragment shader discards on any of the four
+                // below 0, and a shader that writes fewer (Unreal's instanced stereo writes one)
+                // left the rest undefined, which drops random triangle-shaped parts of draws.
+                const Id type{F32[MaxEmulatedClipDistances]};
+                clip_distances =
+                    DefineVariable(type, std::nullopt, spv::StorageClass::Output,
+                                   ConstantComposite(type, f32_zero_value, f32_zero_value,
+                                                     f32_zero_value, f32_zero_value));
+                Decorate(clip_distances, spv::Decoration::Location, 0U);
                 output_params[num_attrs] = GetAttributeInfo(
                     AmdGpu::NumberClass::Float, clip_distances, MaxEmulatedClipDistances, true);
                 Name(clip_distances, fmt::format("cldist_attr{}", 0));
