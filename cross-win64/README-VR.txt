@@ -33,6 +33,10 @@ Requirements
                                  (as the right one) instead of the D-pad
     "blow_buttons": false        Touch/Index: left X+Y together are circle +
                                  triangle, not blowing into the microphone
+  Even so, two buttons at once can be unreliable on the headset's controllers
+  (a WMR trackpad clicks one part at a time). If a game has a setting that
+  makes multi-button presses easier, turn it on. While a trackpad is held,
+  the part it registered lights up on its picture.
 
 Running
 -------
