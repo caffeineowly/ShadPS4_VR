@@ -42,7 +42,7 @@ bool InTriangle(Point p, Point a, Point b, Point c) {
 }
 
 /// What covers a point of a card (x, y from -1 to 1, y up), the topmost last.
-Color Sample(bool right, Point p) {
+Color Sample(bool buttons, bool diagonals, Point p) {
     Color out{};
     const auto over = [&](const Color& c, bool inside) {
         if (!inside) {
@@ -57,15 +57,23 @@ Color Sample(bool right, Point p) {
     // The trackpad: dark, its rim and the lines between its parts lighter.
     over({0.01f, 0.01f, 0.012f, 0.8f}, from_middle <= 0.96f);
     over({0.35f, 0.35f, 0.38f, 1.0f}, std::abs(from_middle - 0.93f) <= 0.03f);
+    // Between the four parts (the diagonals), or with diagonal zones around each of those
+    // (lines 22.5 degrees off them: eight parts).
+    float divider_distance =
+        std::min(std::abs(p.x - p.y), std::abs(p.x + p.y)) / std::sqrt(2.0f);
+    if (diagonals) {
+        constexpr float Pi = 3.14159265f;
+        const float turned = std::fmod(std::atan2(p.y, p.x) - Pi / 8.0f + 2.0f * Pi, Pi / 4.0f);
+        divider_distance = from_middle * std::sin(std::min(turned, Pi / 4.0f - turned));
+    }
     const bool on_divider =
-        from_middle <= 0.9f && from_middle >= 0.18f &&
-        std::min(std::abs(p.x - p.y), std::abs(p.x + p.y)) / std::sqrt(2.0f) <= 0.012f;
+        from_middle <= 0.9f && from_middle >= 0.18f && divider_distance <= 0.012f;
     over({0.2f, 0.2f, 0.22f, 0.9f}, on_divider);
 
     constexpr float At = 0.56f;   // how far from the middle the symbols are
     constexpr float Half = 0.2f;  // half a symbol's size
     constexpr float Line = 0.055f; // half a stroke's width
-    if (!right) {
+    if (!buttons) {
         // Arrows pointing out from the middle: the directional buttons.
         const Color white{0.85f, 0.85f, 0.85f, 1.0f};
         const std::array<Point, 4> directions{{{0, 1}, {1, 0}, {0, -1}, {-1, 0}}};
@@ -120,7 +128,7 @@ u8 Encode(float linear) {
 
 } // namespace
 
-std::vector<u8> DrawControllerCards(u32 size, bool bgra) {
+std::vector<u8> DrawControllerCards(u32 size, bool bgra, bool left_buttons, bool diagonals) {
     constexpr int Samples = 4; // a side: smooth edges
     const u32 width = size * 2;
     std::vector<u8> pixels(static_cast<size_t>(width) * size * 4);
@@ -134,7 +142,7 @@ std::vector<u8> DrawControllerCards(u32 size, bool bgra) {
                     const Point p{
                         (static_cast<float>(x) + (sx + 0.5f) / Samples) / size * 2.0f - 1.0f,
                         1.0f - (static_cast<float>(row) + (sy + 0.5f) / Samples) / size * 2.0f};
-                    const Color c = Sample(right, p);
+                    const Color c = Sample(right || left_buttons, diagonals, p);
                     // Premultiplied (Sample's colours are already weighted by their cover).
                     sum.r += c.r;
                     sum.g += c.g;

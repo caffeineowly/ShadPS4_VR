@@ -1258,7 +1258,10 @@ struct OpenXrHost::Impl {
         };
         // A trackpad (Windows Mixed Reality) clicked: the part under the thumb when it went
         // down is the button, until it comes up (a thumb that slides while holding a note
-        // does not let go of it). The middle counts as the nearest part.
+        // does not let go of it). The middle counts as the nearest part. With
+        // "trackpad_diagonals", clicked between two parts (within 22.5 degrees of a diagonal,
+        // away from the middle) is both: parts are bits, 1 top, 2 right, 4 bottom, 8 left.
+        const auto& config = Runtime::Instance().GetConfig();
         bool trackpad_buttons[2][4]{};
         for (int hand = 0; hand < 2; ++hand) {
             const bool down = pressed(act_trackpad_click[hand]);
@@ -1268,25 +1271,42 @@ struct OpenXrHost::Impl {
                 continue;
             }
             if (trackpad_part[hand] < 0) {
-                trackpad_part[hand] = std::abs(at.y) >= std::abs(at.x) ? (at.y >= 0.0f ? 0 : 2)
-                                                                       : (at.x >= 0.0f ? 1 : 3);
+                const float across = std::abs(at.x);
+                const float along = std::abs(at.y);
+                const int vertical = at.y >= 0.0f ? 1 : 4;
+                const int horizontal = at.x >= 0.0f ? 2 : 8;
+                const bool diagonal = config.trackpad_diagonals && across > 0.3f &&
+                                      along > 0.3f &&
+                                      std::min(across, along) > 0.414f * std::max(across, along);
+                trackpad_part[hand] = diagonal          ? vertical | horizontal
+                                      : along >= across ? vertical
+                                                        : horizontal;
             }
-            trackpad_buttons[hand][trackpad_part[hand]] = true;
+            for (int part = 0; part < 4; ++part) {
+                trackpad_buttons[hand][part] = (trackpad_part[hand] >> part) & 1;
+            }
         }
-        add(trackpad_buttons[0][0], Buttons::Up);
-        add(trackpad_buttons[0][1], Buttons::Right);
-        add(trackpad_buttons[0][2], Buttons::Down);
-        add(trackpad_buttons[0][3], Buttons::Left);
+        // The left trackpad: the directional buttons, or ("left_trackpad": "buttons") the
+        // face buttons as on the right.
+        const bool left_buttons = config.left_trackpad_buttons;
+        const auto face = [&](int part) {
+            return trackpad_buttons[1][part] || (left_buttons && trackpad_buttons[0][part]);
+        };
+        add(!left_buttons && trackpad_buttons[0][0], Buttons::Up);
+        add(!left_buttons && trackpad_buttons[0][1], Buttons::Right);
+        add(!left_buttons && trackpad_buttons[0][2], Buttons::Down);
+        add(!left_buttons && trackpad_buttons[0][3], Buttons::Left);
         const bool directions = trackpad_part[0] >= 0;
-        add(pressed(act_cross) || test_press || trackpad_buttons[1][2], Buttons::Cross);
-        add(pressed(act_square) || trackpad_buttons[1][3], Buttons::Square);
+        add(pressed(act_cross) || test_press || face(2), Buttons::Cross);
+        add(pressed(act_square) || face(3), Buttons::Square);
         // The left controller's two buttons together are not circle and triangle: they blow
-        // into the microphone, for as long as they are held (Input::SetBlowing).
+        // into the microphone, for as long as they are held (Input::SetBlowing), unless
+        // "blow_buttons" is false.
         const bool circle = pressed(act_circle);
         const bool triangle = pressed(act_triangle);
-        add(trackpad_buttons[1][1], Buttons::Circle);
-        add(trackpad_buttons[1][0], Buttons::Triangle);
-        const bool blow = circle && triangle;
+        add(face(1), Buttons::Circle);
+        add(face(0), Buttons::Triangle);
+        const bool blow = config.blow_buttons && circle && triangle;
         add(circle && !blow, Buttons::Circle);
         add(triangle && !blow, Buttons::Triangle);
         add(pressed(act_options), Buttons::Options);
@@ -2641,8 +2661,10 @@ struct OpenXrHost::Impl {
         }
 
         const vk::Device device = graphics.device;
+        const auto& config = Runtime::Instance().GetConfig();
         const std::vector<u8> pixels =
-            DrawControllerCards(CardSize, swapchain_format == vk::Format::eB8G8R8A8Srgb);
+            DrawControllerCards(CardSize, swapchain_format == vk::Format::eB8G8R8A8Srgb,
+                                config.left_trackpad_buttons, config.trackpad_diagonals);
         const auto [buffer_result, buffer] = device.createBuffer(vk::BufferCreateInfo{
             .size = pixels.size(),
             .usage = vk::BufferUsageFlagBits::eTransferSrc,

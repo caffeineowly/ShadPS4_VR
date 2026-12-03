@@ -143,6 +143,19 @@ FileConfig LoadFileConfig() {
                                      (*it)[2].get<float>()};
             }
             config.pad_follows_head = json.value("pad_anchor", "head") != "seat";
+            config.trackpad_diagonals =
+                json.value("trackpad_diagonals", config.trackpad_diagonals);
+            config.left_trackpad_buttons = json.value("left_trackpad", "dpad") == "buttons";
+            config.blow_buttons = json.value("blow_buttons", config.blow_buttons);
+            if (config.trackpad_diagonals || config.left_trackpad_buttons ||
+                !config.blow_buttons) {
+                LOG_INFO(Core_Vr,
+                         "Headset controllers: trackpad diagonals {}, left trackpad {}, left "
+                         "two buttons together {}",
+                         config.trackpad_diagonals ? "on (two buttons)" : "off",
+                         config.left_trackpad_buttons ? "= face buttons" : "= D-pad",
+                         config.blow_buttons ? "blow" : "= circle + triangle");
+            }
             // "fov_percent": how much of that field of view the title draws (50..120). Above
             // 100 is overscan: margin the headset can turn the picture into while the next
             // frame is on its way, instead of showing black at the edges.

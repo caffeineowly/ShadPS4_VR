@@ -15,6 +15,9 @@ namespace Core::Vr {
 /// top, ○ right, ✕ at the bottom, □ left) in the right half. `size` pixels square each, rows
 /// from the top, 4 bytes a pixel (R, G, B, A, or B, G, R, A for `bgra`), sRGB encoded with
 /// premultiplied alpha (transparent around the trackpad).
-std::vector<u8> DrawControllerCards(u32 size, bool bgra);
+/// With `left_buttons` the left card shows the face buttons too; with `diagonals` the lines
+/// between the parts mark the diagonal zones that press two buttons.
+std::vector<u8> DrawControllerCards(u32 size, bool bgra, bool left_buttons = false,
+                                    bool diagonals = false);
 
 } // namespace Core::Vr

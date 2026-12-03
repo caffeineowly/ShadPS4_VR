@@ -25,6 +25,14 @@ Requirements
   the left trackpad for the D-pad; right menu = touchpad press. A small picture
   of each trackpad's layout floats on the controller. The log says which kind
   of controller the runtime reports ("bound as").
+  Two buttons at once (a rhythm game's double notes), in vr.json:
+    "trackpad_diagonals": true   WMR: click a trackpad between two parts
+                                 (diagonally) for both, e.g. bottom-right on
+                                 the right one = cross + circle
+    "left_trackpad": "buttons"   WMR: the left trackpad is the face buttons too
+                                 (as the right one) instead of the D-pad
+    "blow_buttons": false        Touch/Index: left X+Y together are circle +
+                                 triangle, not blowing into the microphone
 
 Running
 -------

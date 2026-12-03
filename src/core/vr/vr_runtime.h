@@ -144,6 +144,15 @@ struct Config {
     /// to be presented when they calibrate.
     Vec3 pad_offset{0.0f, -0.17f, -0.50f};
     bool pad_follows_head{true};
+    /// The headset's controllers standing in for the gamepad, for two buttons at once (a rhythm
+    /// game's double notes). Windows Mixed Reality trackpads: clicked between two parts
+    /// (diagonally) presses both ("trackpad_diagonals"); the left one as the face buttons,
+    /// like the right, instead of the directional buttons ("left_trackpad": "buttons"). Touch
+    /// and Index: the left controller's two buttons together blow into the microphone unless
+    /// "blow_buttons" is false (then they are circle and triangle together).
+    bool trackpad_diagonals{false};
+    bool left_trackpad_buttons{false};
+    bool blow_buttons{true};
 };
 
 class Runtime {
