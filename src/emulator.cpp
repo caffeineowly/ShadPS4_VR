@@ -454,9 +454,23 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     }
 
     EmulatorSettings.Load(id);
-    // Switch to configured log
+    // Switch to configured log. Shadps4_vr: named with the build's version, as the build's zip
+    // is (shad_log-v0.1.1-3-g4df410b.txt), so that a log says which build wrote it. Without the
+    // "-dirty" a worktree's build always has (its externals are links) and without git's
+    // "-0-g<commit>" on a tagged commit.
+    const auto versioned_log = [] {
+        std::string version = Common::g_scm_desc;
+        if (version.ends_with("-dirty")) {
+            version.resize(version.size() - 6);
+        }
+        if (const auto at = version.rfind("-0-g"); at != std::string::npos &&
+                                                   version.find('-', at + 4) == std::string::npos) {
+            version.resize(at);
+        }
+        return version.empty() ? std::string{"shad_log.txt"} : "shad_log-" + version + ".txt";
+    };
     Common::Log::Switch((!id.empty() && EmulatorSettings.IsLogSeparate()) ? id + ".log"
-                                                                          : "shad_log.txt",
+                                                                          : versioned_log(),
                         append_log);
 
     auto guest_eboot_path = "/app0/" + eboot_name.generic_string();

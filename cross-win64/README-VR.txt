@@ -71,7 +71,8 @@ Environment variables (set before starting shadps4.exe):
   SHADPS4_XR_HANDS=0           don't use hand tracking to place the gamepad
   SHADPS4_XR_CONTROLLER_CARDS=0  no trackpad pictures on WMR controllers
 
-Logs: user\log\shad_log.txt (look for lines with "Core.Vr").
+Logs: user\log\shad_log-<version>.txt, the build's version in the name (look for
+lines with "Core.Vr").
 
 Known limits
 ------------
