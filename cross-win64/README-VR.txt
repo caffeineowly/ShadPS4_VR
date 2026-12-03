@@ -39,7 +39,10 @@ Configuration (optional)
 vr.json in the user folder (see vr.json.example). That is "user" next to
 shadps4.exe if that folder exists, otherwise %APPDATA%\shadPS4 (where launchers
 usually run it). The log says which file it read: look for "VR settings:".
-  "headset": "auto" | "on" | "off"
+  "headset": "auto" | "on" | "off" | "virtual"
+                               ("virtual": the game sees a headset but none is used and
+                               the picture stays on the monitor; for debugging, e.g.
+                               with RenderDoc, which cannot capture with a VR runtime)
   "fov": "headset" | "psvr"   the field of view the game is told of: your headset's
                                own (default; fills the view) or a PlayStation VR's
                                (about 100 x 103 degrees, black border on wider headsets)

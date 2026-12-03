@@ -75,7 +75,7 @@ Quat FromAxisAngle(const Vec3& axis, float angle) {
     return {axis.x * s, axis.y * s, axis.z * s, std::cos(angle * 0.5f)};
 }
 
-enum class HeadsetMode { Auto, On, Off };
+enum class HeadsetMode { Auto, On, Off, Virtual };
 
 struct FileConfig {
     HeadsetMode mode{HeadsetMode::Auto};
@@ -124,9 +124,10 @@ FileConfig LoadFileConfig() {
             LOG_ERROR(Core_Vr, "Ignoring {}: it has to be one {{ ... }} object", path.string());
         } else {
             const std::string mode = json.value("headset", "auto");
-            result.mode = mode == "on"    ? HeadsetMode::On
-                          : mode == "off" ? HeadsetMode::Off
-                                          : HeadsetMode::Auto;
+            result.mode = mode == "on"        ? HeadsetMode::On
+                          : mode == "off"     ? HeadsetMode::Off
+                          : mode == "virtual" ? HeadsetMode::Virtual
+                                              : HeadsetMode::Auto;
             auto& config = result.config;
             config.ipd = json.value("ipd_mm", config.ipd * 1000.0f) / 1000.0f;
             config.refresh_rate = json.value("refresh_rate", config.refresh_rate);
@@ -248,15 +249,23 @@ void Runtime::Configure(bool psvr_supported, bool psvr_required) {
     case HeadsetMode::Off:
         config.headset_connected = false;
         break;
+    case HeadsetMode::Virtual:
+        // The title sees a headset, but no real one is used (no OpenXR, no host link): for
+        // debugging, e.g. with RenderDoc, which cannot follow frames into the VR runtime.
+        config.headset_connected = true;
+        break;
     case HeadsetMode::Auto:
         // Titles that merely support PSVR boot fine flat, so only plug the headset in by
         // default when the title cannot run without one.
         config.headset_connected = psvr_required;
         break;
     }
+    if (file_config.mode == HeadsetMode::Virtual) {
+        LOG_INFO(Core_Vr, "Headset \"virtual\": the title sees a headset, no real one is used");
+    }
     // An application driving a real headset on the other end of SHADPS4_VR_SOCKET is as
     // connected as a headset gets.
-    if (file_config.mode != HeadsetMode::Off && HostLink::Instance().Start()) {
+    else if (file_config.mode != HeadsetMode::Off && HostLink::Instance().Start()) {
         config.headset_connected = true;
     }
 #ifdef ENABLE_OPENXR_HOST
