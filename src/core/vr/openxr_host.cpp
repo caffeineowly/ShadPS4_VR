@@ -475,8 +475,10 @@ struct OpenXrHost::Impl {
     // where it is clicked (left, right: per hand) picks the button (see UpdateControllers).
     XrAction act_trackpad[2]{XR_NULL_HANDLE, XR_NULL_HANDLE};
     XrAction act_trackpad_click[2]{XR_NULL_HANDLE, XR_NULL_HANDLE};
-    // The part of each trackpad clicked (0 up, 1 right, 2 down, 3 left), kept while held.
+    // The parts of each trackpad clicked (TrackpadParts bits), kept while held; -1 up. The
+    // cards show them lit (read on the frame thread).
     int trackpad_part[2]{-1, -1};
+    std::atomic<int> card_lit[2]{0, 0};
     // On such controllers, a picture of which part of the trackpad is which button rides on
     // each (controller_cards.h). SHADPS4_XR_CONTROLLER_CARDS=0 leaves them off.
     bool cards_enabled{true};
@@ -1268,19 +1270,12 @@ struct OpenXrHost::Impl {
             const XrVector2f at = stick(act_trackpad[hand]);
             if (!down) {
                 trackpad_part[hand] = -1;
+                card_lit[hand] = 0;
                 continue;
             }
             if (trackpad_part[hand] < 0) {
-                const float across = std::abs(at.x);
-                const float along = std::abs(at.y);
-                const int vertical = at.y >= 0.0f ? 1 : 4;
-                const int horizontal = at.x >= 0.0f ? 2 : 8;
-                const bool diagonal = config.trackpad_diagonals && across > 0.3f &&
-                                      along > 0.3f &&
-                                      std::min(across, along) > 0.414f * std::max(across, along);
-                trackpad_part[hand] = diagonal          ? vertical | horizontal
-                                      : along >= across ? vertical
-                                                        : horizontal;
+                trackpad_part[hand] = TrackpadParts(at.x, at.y, config.trackpad_diagonals);
+                card_lit[hand] = trackpad_part[hand];
             }
             for (int part = 0; part < 4; ++part) {
                 trackpad_buttons[hand][part] = (trackpad_part[hand] >> part) & 1;
@@ -2621,7 +2616,7 @@ struct OpenXrHost::Impl {
         }
         cards_failed = true; // (until it worked)
         const u32 width = CardSize * 2;
-        const u32 height = CardSize;
+        const u32 height = CardSize * ControllerCardStates; // a pair for each parts held
         XrSwapchainCreateInfo info{XR_TYPE_SWAPCHAIN_CREATE_INFO};
         info.createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT;
         info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT |
@@ -2831,7 +2826,10 @@ struct OpenXrHost::Impl {
             card.space = grip_spaces[hand];
             card.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
             card.subImage.swapchain = cards_swapchain;
-            card.subImage.imageRect.offset = {static_cast<int32_t>(hand * CardSize), 0};
+            // The pair showing the parts held lit.
+            const int lit = card_lit[hand].load(std::memory_order_relaxed) & 15;
+            card.subImage.imageRect.offset = {static_cast<int32_t>(hand * CardSize),
+                                              static_cast<int32_t>(lit * CardSize)};
             card.subImage.imageRect.extent = {static_cast<int32_t>(CardSize),
                                               static_cast<int32_t>(CardSize)};
             card.subImage.imageArrayIndex = 0;
