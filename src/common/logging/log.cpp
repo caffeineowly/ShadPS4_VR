@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <array>
+#include <cctype>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -56,19 +59,74 @@ static Level FromSpdlog(spdlog::level l) {
     return level_string_views[level_to_number(lvl)];
 }
 
+/// The user's home folder as paths in messages spell it (both separators on Windows), and what
+/// is written instead, so that a log can be shared without the user name in it.
+struct HomeFolder {
+    std::array<std::string, 2> spellings;
+    std::string_view replacement;
+};
+
+static const HomeFolder& GetHomeFolder() {
+    static const HomeFolder home = [] {
+        HomeFolder result{};
+#ifdef _WIN32
+        const char* value = std::getenv("USERPROFILE");
+        result.replacement = "%USERPROFILE%";
+#else
+        const char* value = std::getenv("HOME");
+        result.replacement = "~";
+#endif
+        std::string path = value != nullptr ? value : "";
+        while (path.size() > 1 && (path.back() == '/' || path.back() == '\\')) {
+            path.pop_back();
+        }
+        // Too short to be a user's own folder ("/", "C:"): nothing to hide.
+        if (path.size() < 4) {
+            return result;
+        }
+        result.spellings[0] = path;
+        std::ranges::replace(path, '\\', '/');
+        if (path != result.spellings[0]) {
+            result.spellings[1] = path;
+        }
+        return result;
+    }();
+    return home;
+}
+
+static void HideHomeFolder(std::string& msg) {
+    const auto& home = GetHomeFolder();
+    for (const auto& spelling : home.spellings) {
+        if (spelling.empty()) {
+            continue;
+        }
+        for (size_t pos = msg.find(spelling); pos != std::string::npos;) {
+            // Only the whole folder name: not "C:\Users\Name2" for "C:\Users\Name".
+            const size_t end = pos + spelling.size();
+            const char next = end < msg.size() ? msg[end] : '\0';
+            if (std::isalnum(static_cast<unsigned char>(next)) || next == '_' || next == '-' ||
+                next == '.') {
+                pos = msg.find(spelling, end);
+                continue;
+            }
+            msg.replace(pos, spelling.size(), home.replacement);
+            pos = msg.find(spelling, pos + home.replacement.size());
+        }
+    }
+}
+
 void VLog(Class log_class, Level level, const char* file, int line, const char* func,
           fmt::string_view format, fmt::format_args args) {
     const auto& logger = ALL_LOGGERS[static_cast<size_t>(log_class)];
     if (!logger) {
         return;
     }
-    fmt::memory_buffer msg;
-    fmt::vformat_to(fmt::appender(msg), format, args);
+    std::string msg = fmt::vformat(format, args);
+    HideHomeFolder(msg);
     const std::string_view fn = std::string_view(func) == "operator()" ? "lambda" : func;
     logger->log(ToSpdlog(level), "[{}] <{}> ({}) {}:{} {}: {}", NameOf(log_class),
                 NameOf(ToSpdlog(level)), Common::GetCurrentThreadName(),
-                spdlog::source_loc::basename(file), line, fn,
-                std::string_view(msg.data(), msg.size()));
+                spdlog::source_loc::basename(file), line, fn, msg);
 }
 
 template <typename T>
