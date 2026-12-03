@@ -6,7 +6,7 @@ OpenXR runtime, on Windows.
 | Title | Serial | Engine | Status | Frame path | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Fate/Grand Order VR feat. Mash Kyrielight | CUSA09078 | Unity | Playable | `sceHmdReprojectionStartMultilayer` | Stereo, head, controller and hand tracking. Runs at half the headset's refresh (45 fps at 90 Hz); use `fov_percent` 110-120 in `vr.json` to hide the black edge when turning. View-dependent banding in some dark areas (under investigation). |
-| CYBER DANGANRONPA VR THE CLASS TRIAL (demo) | CUSA07121 | Unreal Engine 4 | Playable | `sceHmdReprojectionStart` | Whole demo playable. Needs `"redzone_patches": true` in `custom_configs/CUSA07121.json` (otherwise crashes at an effect, eboot+0x19876af). One effect shows graphical glitches. 60 fps. |
+| CYBER DANGANRONPA VR THE CLASS TRIAL (demo) | CUSA07121 | Unreal Engine 4 | Playable | `sceHmdReprojectionStart` | Whole demo playable. Needs `"redzone_patches": true` in `custom_configs/CUSA07121.json` (otherwise crashes at an effect, eboot+0x19876af). 60 fps. Flickering black wedges on NVIDIA fixed (2026-12-03). |
 
 ## Status meanings
 
@@ -39,6 +39,9 @@ Useful when trying an untested title:
 - **Unreal Engine 4**: frames through `sceHmdReprojectionStart` with both eyes side by side in one
   UNORM texture; `sceVrTrackerInit` and `sceVrTrackerGpuSubmit` with structure sizes of another SDK
   version; the HMD setup dialog's state machine; red-zone protection on Windows (functions using
-  the red zone through the frame pointer).
+  the red zone through the frame pointer). Instanced stereo (both eyes in one draw, clip
+  distances keeping each eye on its half): on NVIDIA, where shadPS4 emulates clip distances,
+  depth-only passes must clip too, or one eye's geometry hides the other's scene (black
+  wedges).
 - **ASTRO BOT's engine** (from AstroQuest, not retested here): frames through
   `sceHmdReprojectionStart`, one texture per eye.
