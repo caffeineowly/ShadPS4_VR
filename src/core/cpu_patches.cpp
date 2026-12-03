@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include <Zydis/Zydis.h>
@@ -1686,6 +1687,46 @@ bool IsStaticPatchingEnabled() noexcept {
     return GetActiveMode() == WindowsGuestRedZoneProtectionMode::StaticPatching;
 }
 
+namespace {
+
+struct UnprotectedSite {
+    uintptr_t module_start;
+    const char* reason;
+    u32 faults;
+};
+std::mutex unprotected_mutex;
+std::unordered_map<uintptr_t, UnprotectedSite> unprotected_sites;
+std::atomic<bool> has_unprotected_sites{false};
+
+} // namespace
+
+void NoteUnprotectedSite(uintptr_t address, uintptr_t module_start, const char* reason) {
+    std::scoped_lock lock{unprotected_mutex};
+    unprotected_sites.try_emplace(address, UnprotectedSite{module_start, reason, 0});
+    has_unprotected_sites = true;
+}
+
+void NoteAccessViolation(uintptr_t rip) noexcept {
+    if (!has_unprotected_sites.load(std::memory_order_relaxed)) {
+        return;
+    }
+    std::unique_lock lock{unprotected_mutex, std::try_to_lock};
+    if (!lock.owns_lock()) {
+        return;
+    }
+    const auto it = unprotected_sites.find(rip);
+    if (it == unprotected_sites.end()) {
+        return;
+    }
+    const u32 faults = ++it->second.faults;
+    if (faults <= 3 || (faults & (faults - 1)) == 0) {
+        LOG_WARNING(Core,
+                    "Red zone overwritten: access violation at an unprotected red-zone "
+                    "instruction, module+{:#x} ({}), {} time(s)",
+                    rip - it->second.module_start, it->second.reason, faults);
+    }
+}
+
 } // namespace WindowsGuestRedZoneProtection
 
 namespace {
@@ -2504,11 +2545,15 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
                 }
                 if (decoded.uses_stack_pointer && !decoded.replaces_stack_pointer) {
                     ++result.stack_dependent_memory_instruction_count;
+                    WindowsGuestRedZoneProtection::NoteUnprotectedSite(
+                        address, reinterpret_cast<uintptr_t>(module->start), "stack-dependent");
                     continue;
                 }
                 if (decoded.instruction.meta.category == ZYDIS_CATEGORY_CALL ||
                     IsControlFlowTerminator(decoded.instruction)) {
                     ++result.control_flow_memory_instruction_count;
+                    WindowsGuestRedZoneProtection::NoteUnprotectedSite(
+                        address, reinterpret_cast<uintptr_t>(module->start), "control-flow");
                     continue;
                 }
                 rewrite_sites[address].protect_red_zone = true;
@@ -2704,6 +2749,8 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
             }
             if (rewrite.protect_red_zone) {
                 ++result.unrelocatable_memory_instruction_count;
+                WindowsGuestRedZoneProtection::NoteUnprotectedSite(
+                    site, reinterpret_cast<uintptr_t>(module->start), "unrelocatable");
             }
         };
         const auto overlaps_patched_span = [&patched_spans](uintptr_t start, uintptr_t end) {

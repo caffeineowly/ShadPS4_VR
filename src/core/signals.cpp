@@ -57,6 +57,9 @@ static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
         guest_info._si_signo = POSIX_SIGSEGV;
         guest_info._si_code = POSIX_SEGV_MAPERR;
         static_protection_exception = true; // Windows static guest red-zone protection
+        if (use_static_windows_guest_red_zone_protection) {
+            WindowsGuestRedZoneProtection::NoteAccessViolation(pExp->ContextRecord->Rip);
+        }
         handled = signals->DispatchAccessViolation(
             pExp, reinterpret_cast<void*>(pExp->ExceptionRecord->ExceptionInformation[1]));
         break;

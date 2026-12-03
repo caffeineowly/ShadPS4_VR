@@ -22,6 +22,11 @@ void SetActiveMode(WindowsGuestRedZoneProtectionMode mode) noexcept;
 WindowsGuestRedZoneProtectionMode GetActiveMode() noexcept;
 bool IsStaticPatchingEnabled() noexcept;
 
+/// Logs (a few times per instruction) when an access violation happens at a red-zone memory
+/// instruction static patching could not protect: Windows has then written the exception frame
+/// over the guest's red zone. Diagnostic, called from the exception handler.
+void NoteAccessViolation(uintptr_t rip) noexcept;
+
 } // namespace Core::WindowsGuestRedZoneProtection
 
 // ============================================================================
